@@ -1,9 +1,9 @@
 """Every LLM call in the app goes through this module (memory.md D15).
 
 llm_json(task, system, user) picks the model for `task` from config (task -> tier ->
-model), calls the LiteLLM proxy, falls back to Groq on any error, and logs tokens and
-estimated cost for every call. Callers check is_available() first and keep their own
-deterministic fallback for when no LLM can be reached at all.
+model), calls it on Groq, tries MODEL_BACKUP once if that fails, and logs tokens for every
+call (memory.md D42). Callers check is_available() first and keep their own deterministic
+fallback for when no LLM can be reached at all.
 """
 
 import hashlib
@@ -25,8 +25,7 @@ from app.core.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
-PRIMARY = "litellm"
-FALLBACK = "groq"
+PROVIDER = "groq"
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 _DEFAULT_TIERS: dict[str, str] = Settings.model_fields["LLM_TASK_TIERS"].default
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
@@ -36,15 +35,14 @@ class LLMUnavailable(RuntimeError):
     """No configured provider produced a usable JSON answer."""
 
 
-def _primary_ready(s: Settings) -> bool:
-    return bool(s.LLM_BASE_URL and s.LLM_API_KEY)
+def _ready(s: Settings) -> bool:
+    return bool(s.GROQ_API_KEY)
 
 
 def is_available() -> bool:
-    """True if a provider (LiteLLM or the Groq fallback) is configured, or a response cache
-    is active (a demo replay can then run offline from stored answers)."""
-    s = get_settings()
-    return _primary_ready(s) or bool(s.FALLBACK_API_KEY) or _cache_dir is not None
+    """True if a Groq key is configured, or a response cache is active (a demo replay can
+    then run offline from stored answers)."""
+    return _ready(get_settings()) or _cache_dir is not None
 
 
 # ---- Response cache (demo replays; memory.md D32) ----
@@ -100,22 +98,18 @@ def model_for(task: str) -> str:
 
 
 def effort_for(task: str) -> str | None:
-    """Reasoning effort for a task's tier on the proxy (None = the model's default)."""
+    """Reasoning effort for a task's tier (None = the model's default)."""
     return get_settings().LLM_TIER_EFFORT.get(_tier(task))
 
 
 @lru_cache
-def _client(provider: str) -> OpenAI:
+def _client() -> OpenAI:
     s = get_settings()
-    if provider == PRIMARY:
-        base_url, api_key, retries = s.LLM_BASE_URL, s.LLM_API_KEY, s.LLM_PRIMARY_MAX_RETRIES
-    else:
-        base_url, api_key, retries = s.FALLBACK_BASE_URL, s.FALLBACK_API_KEY, s.LLM_MAX_RETRIES
     return OpenAI(
-        base_url=base_url,
-        api_key=api_key,
+        base_url=s.GROQ_BASE_URL,
+        api_key=s.GROQ_API_KEY,
         timeout=httpx.Timeout(s.LLM_TIMEOUT, connect=s.LLM_CONNECT_TIMEOUT),
-        max_retries=retries,
+        max_retries=s.LLM_MAX_RETRIES,
     )
 
 
@@ -167,38 +161,35 @@ def _record_usage(rec: dict[str, Any]) -> None:
 
 
 def _complete(
-    provider: str, model: str, system: str, user: str, *, task: str, temperature: float,
+    model: str, system: str, user: str, *, task: str, temperature: float,
     as_json: bool, max_tokens: int | None = None, images: list[str] | None = None,
     effort: str | None = None,
 ) -> Any:
     rec: dict[str, Any] = {
-        "task": task, "provider": provider, "model": model, "ok": False,
+        "task": task, "provider": PROVIDER, "model": model, "ok": False,
         "prompt_tokens": None, "completion_tokens": None, "cost_usd": None, "latency_ms": None,
     }
     started = time.perf_counter()
     try:
         extra: dict[str, Any] = {"response_format": {"type": "json_object"}} if as_json else {}
+        if as_json and "json" not in (system + user).lower():
+            system += "\nReply with a JSON object."  # Groq's JSON mode needs the word in the prompt
         if max_tokens:
             extra["max_tokens"] = max_tokens
         if effort:
             extra["reasoning_effort"] = effort
-        raw =_client(provider).chat.completions.with_raw_response.create(
+        resp = _client().chat.completions.create(
             model=model,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": _content(user, images)}],
             temperature=temperature,
             **extra,
         )
-        resp = raw.parse()
         if resp.usage is not None:
             rec["prompt_tokens"] = resp.usage.prompt_tokens
             rec["completion_tokens"] = resp.usage.completion_tokens
-        try:  # LiteLLM reports its own cost per call; trust it over our price table.
-            rec["cost_usd"] = float(raw.headers.get("x-litellm-response-cost") or "")
-        except ValueError:
-            if resp.usage is not None:
-                rec["cost_usd"] = _estimate_cost(
-                    model, resp.usage.prompt_tokens or 0, resp.usage.completion_tokens or 0
-                )
+            rec["cost_usd"] = _estimate_cost(
+                model, resp.usage.prompt_tokens or 0, resp.usage.completion_tokens or 0
+            )
         choice = resp.choices[0]
         content = choice.message.content or ""
         if getattr(choice, "finish_reason", None) == "length" and not as_json:
@@ -225,11 +216,11 @@ def _content(user: str, images: list[str] | None) -> Any:
 
 
 def complete_json(
-    provider: str, model: str, system: str, user: str, *, task: str, temperature: float = 0.0
+    model: str, system: str, user: str, *, task: str, temperature: float = 0.0
 ) -> dict[str, Any]:
-    """One JSON-mode chat call to one provider and model, with usage logging.
+    """One JSON-mode chat call to one model, with usage logging.
     Prefer llm_json(); this is the building block (and what the smoke test calls)."""
-    return _complete(provider, model, system, user, task=task, temperature=temperature, as_json=True)
+    return _complete(model, system, user, task=task, temperature=temperature, as_json=True)
 
 
 def _route(
@@ -253,30 +244,27 @@ def _route_live(
     images: list[str] | None = None,
 ) -> Any:
     s = get_settings()
-    model = model_for(task)  # validates the task name even when only the fallback is set
+    model = model_for(task)  # validates the task name even when no key is set
+    # The task's model (with its tier's effort), then the backup once: text only, since the
+    # backup may not read images and the vision model is usually the backup anyway.
+    attempts = [(model, effort_for(task))]
+    if s.MODEL_BACKUP and s.MODEL_BACKUP != model and not images:
+        attempts.append((s.MODEL_BACKUP, None))
     last_error: Exception | None = None
-    if _primary_ready(s):
-        try:
-            return _complete(PRIMARY, model, system, user, task=task, temperature=temperature,
-                             as_json=as_json, max_tokens=max_tokens, images=images,
-                             effort=effort_for(task))
-        except Exception as exc:  # noqa: BLE001 - any proxy failure falls back
-            last_error = exc
-            logger.warning("LiteLLM call for %s failed (%s); trying the Groq fallback", task, exc)
-    if s.FALLBACK_API_KEY:
-        fallback = s.FALLBACK_VISION_MODEL if images else s.FALLBACK_MODEL
-        try:
-            return _complete(FALLBACK, fallback, system, user, task=task, temperature=temperature,
-                             as_json=as_json, max_tokens=max_tokens, images=images)
-        except Exception as exc:  # noqa: BLE001
-            last_error = exc
-            logger.warning("Groq fallback for %s failed (%s)", task, exc)
-    raise LLMUnavailable(f"no LLM provider could answer task {task!r}") from last_error
+    if _ready(s):
+        for name, effort in attempts:
+            try:
+                return _complete(name, system, user, task=task, temperature=temperature,
+                                 as_json=as_json, max_tokens=max_tokens, images=images, effort=effort)
+            except Exception as exc:  # noqa: BLE001 - any failure moves on to the backup
+                last_error = exc
+                logger.warning("LLM call for %s on %s failed (%s)", task, name, exc)
+    raise LLMUnavailable(f"no LLM could answer task {task!r}") from last_error
 
 
 def llm_json(task: str, system: str, user: str, *, temperature: float = 0.0) -> dict[str, Any]:
-    """JSON-mode completion for `task`: LiteLLM first, the Groq fallback on any error.
-    Raises LLMUnavailable if nothing is configured or every provider fails."""
+    """JSON-mode completion for `task`: its model first, MODEL_BACKUP on any error.
+    Raises LLMUnavailable if no key is set or every attempt fails."""
     return _route(task, system, user, temperature, as_json=True)
 
 
@@ -292,7 +280,7 @@ def llm_vision_json(
     task: str, system: str, user: str, images: list[str], *, temperature: float = 0.0
 ) -> dict[str, Any]:
     """JSON-mode completion that also sends images (data: URLs): report photos and scans.
-    Same routing; the Groq fallback uses FALLBACK_VISION_MODEL."""
+    Uses the vision tier's model (MODEL_VISION), with no backup."""
     return _route(task, system, user, temperature, as_json=True, images=images)
 
 
@@ -307,13 +295,13 @@ def transcribe(path: str | Path) -> str:
         _cache_used.add(cache)
         if cache.exists():
             return json.loads(cache.read_text(encoding="utf-8"))["result"]
-    if not s.FALLBACK_API_KEY:
-        raise LLMUnavailable("speech-to-text needs FALLBACK_API_KEY (Groq)")
-    rec: dict[str, Any] = {"task": "transcribe", "provider": FALLBACK, "model": s.STT_MODEL, "ok": False,
+    if not _ready(s):
+        raise LLMUnavailable("speech-to-text needs GROQ_API_KEY")
+    rec: dict[str, Any] = {"task": "transcribe", "provider": PROVIDER, "model": s.STT_MODEL, "ok": False,
                            "prompt_tokens": None, "completion_tokens": None, "cost_usd": None, "latency_ms": None}
     started = time.perf_counter()
     try:
-        res = _client(FALLBACK).audio.transcriptions.create(
+        res = _client().audio.transcriptions.create(
             model=s.STT_MODEL, file=(Path(path).name, data), response_format="text", language="en",
         )
         text = (res if isinstance(res, str) else getattr(res, "text", "") or "").strip()
@@ -327,19 +315,15 @@ def transcribe(path: str | Path) -> str:
     return text
 
 
-def list_models(provider: str = PRIMARY) -> list[str]:
-    """Model ids a provider exposes (GET {base_url}/v1/models)."""
-    return sorted(m.id for m in _client(provider).models.list())
+def list_models() -> list[str]:
+    """Model ids the Groq key can use (GET {base_url}/models)."""
+    return sorted(m.id for m in _client().models.list())
 
 
 def describe() -> str:
     """One line for the startup log; never includes secrets."""
     s = get_settings()
-    primary = (
-        f"LiteLLM fast={s.MODEL_FAST} smart={s.MODEL_SMART} best={s.MODEL_BEST}"
-        if _primary_ready(s)
-        else "LiteLLM not configured"
-    )
-    fallback = f"Groq fallback {s.FALLBACK_MODEL}" if s.FALLBACK_API_KEY else "no Groq fallback"
-    suffix = "" if is_available() else " (offline fallbacks only)"
-    return f"LLM: {primary}; {fallback}{suffix}"
+    if not _ready(s):
+        return "LLM: no GROQ_API_KEY set (offline fallbacks only)"
+    return (f"LLM: Groq fast={s.MODEL_FAST} smart={s.MODEL_SMART} best={s.MODEL_BEST} "
+            f"vision={s.MODEL_VISION} backup={s.MODEL_BACKUP or 'none'}")

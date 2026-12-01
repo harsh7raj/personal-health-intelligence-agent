@@ -47,13 +47,14 @@ API refuses it unless the user ticks that the doctor agreed. Audio goes to Whisp
 usage log never stores prompt text. The doctor link is read-only, time-limited and revocable.
 
 **"What does it cost per user?"**
-Measured from the usage log (LiteLLM's own cost header): a question about $0.015 (Sonnet), a log about $0.02
+Now nothing: it runs on Groq's free tier (D42). While it ran on Claude via LiteLLM (measured from LiteLLM's
+cost header): a question about $0.015 (Sonnet), a log about $0.02
 (Haiku parsing + Sonnet reply + background observations), a report about $0.02 ($0.03 as a photo), a visit
 recap about $0.004 plus free Whisper on Groq. An active user (5 logs and 2 questions a day) is about $0.14 a
 day, roughly $4 a month. The whole v2 build and testing used about $2 of model calls.
 
 **"What happens if there's no internet or the provider is down?"**
-LiteLLM down: every call fails over to Groq automatically. No model at all: the app still runs; replies
+A model down or rate-limited: the call is retried on a backup Groq model with its own limits. No model at all: the app still runs; replies
 become the code-built fact lists, red flags and all calculations still work. No internet: demo data replays
 from the committed AI cache, FDA labels and drug classes are cached in the database, so the Medications page
 works offline. Only new free-text parsing and new uploads need a model.

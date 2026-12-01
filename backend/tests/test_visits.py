@@ -159,14 +159,14 @@ def test_transcribe_uses_groq_whisper_and_the_demo_cache(monkeypatch, tmp_path):
                 calls.append(kw)
                 return "Saw Dr. Rao today."
 
-    monkeypatch.setattr(llm, "_client", lambda provider: SimpleNamespace(audio=FakeAudio))
-    monkeypatch.setattr(llm.get_settings(), "FALLBACK_API_KEY", "test-key")
+    monkeypatch.setattr(llm, "_client", lambda: SimpleNamespace(audio=FakeAudio))
+    monkeypatch.setattr(llm.get_settings(), "GROQ_API_KEY", "test-key")
     audio = tmp_path / "recap.webm"
     audio.write_bytes(b"fake audio")
     with llm.response_cache(tmp_path / "cache"):
         assert llm.transcribe(audio) == "Saw Dr. Rao today."
         assert llm.transcribe(audio) == "Saw Dr. Rao today."
     assert len(calls) == 1 and calls[0]["model"] == llm.get_settings().STT_MODEL
-    monkeypatch.setattr(llm.get_settings(), "FALLBACK_API_KEY", "")
+    monkeypatch.setattr(llm.get_settings(), "GROQ_API_KEY", "")
     with pytest.raises(llm.LLMUnavailable):
         llm.transcribe(audio)

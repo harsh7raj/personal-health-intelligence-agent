@@ -35,8 +35,8 @@ dated evidence you can click. It **observes and explains**; it never diagnoses.
 
 Observe, never diagnose · code finds the pattern, the AI only words it · every claim cites its evidence ·
 the doctor's words are labelled as the doctor's · medicines: the AI can raise a concern, never give the
-all-clear · nothing medical is saved without your confirmation · runs locally, and still works if the
-primary model provider is down (Groq fallback).
+all-clear · nothing medical is saved without your confirmation · runs locally on the free Groq tier: a
+failed call is retried on a backup model, and with no model at all the app still works on code-built fallbacks.
 
 ## Architecture
 
@@ -66,15 +66,15 @@ flowchart LR
 ```
 
 The pipeline is a **LangGraph** graph with fixed edges (the next step is chosen by code, not by an LLM).
-Every LLM call goes through `backend/app/core/llm.py`: a LiteLLM proxy first (Claude Haiku for small
-jobs, Sonnet for anything a person reads, Sonnet vision for report photos), Groq on any failure
-(`openai/gpt-oss-120b`, a Llama 4 vision model, Whisper for audio). Design decisions are logged in
-[memory.md](memory.md) (D1–D38); the plan is in [ROADMAP.md](ROADMAP.md).
+Every LLM call goes through `backend/app/core/llm.py`, on Groq's free tier: `openai/gpt-oss-20b` for small
+jobs, `openai/gpt-oss-120b` for anything a person reads, `qwen/qwen3.8-27b` for report photos and as the backup
+when a call fails, and Whisper for audio. Design decisions are logged in [memory.md](memory.md) (D1–D42); the
+plan is in [ROADMAP.md](ROADMAP.md).
 
 ## Tech stack
 
 **Backend:** Python 3.11 · FastAPI · LangGraph · Pydantic v2 · PostgreSQL (SQLAlchemy 2 + Alembic) ·
-ChromaDB (embedded, local `all-MiniLM-L6-v2` embeddings) · OpenAI-compatible clients for LiteLLM and Groq ·
+ChromaDB (embedded, local `all-MiniLM-L6-v2` embeddings) · OpenAI-compatible client for Groq ·
 ReportLab · pypdf + pypdfium2 · JWT auth.
 **Frontend:** React 19 · Vite · TypeScript · Tailwind CSS · TanStack Query · React Router · Recharts.
 
@@ -95,10 +95,8 @@ Ctrl+C stops both servers. `--reload` restarts the API on code changes.
 
 | Variable | What it's for |
 |---|---|
-| `LLM_BASE_URL`, `LLM_API_KEY` | The LiteLLM proxy (primary). List its models: `uv run python -m scripts.llm_smoke_test --list-models` |
-| `MODEL_FAST`, `MODEL_SMART`, `MODEL_VISION` | Model names on the proxy (Haiku / Sonnet / Sonnet) |
-| `FALLBACK_API_KEY` (or `GROQ_API_KEY`) | Groq: fallback for every task, plus Whisper speech-to-text |
-| `FALLBACK_MODEL`, `FALLBACK_VISION_MODEL`, `STT_MODEL` | The Groq models |
+| `GROQ_API_KEY` (or the earlier `FALLBACK_API_KEY`) | Free key from https://console.groq.com/, used for every AI call and Whisper. Check it: `uv run python -m scripts.llm_smoke_test --list-models` |
+| `MODEL_FAST`, `MODEL_SMART`, `MODEL_BEST`, `MODEL_VISION`, `MODEL_BACKUP`, `STT_MODEL` | The Groq models (defaults in `.env.example`) |
 | `OPENFDA_API_KEY` | Optional: higher openFDA rate limits |
 | `MED_AI_FLAGS_ENABLED` | Level 3 "AI flag (unverified)" interaction findings; off by default |
 | `LLM_USAGE_LOG` | One JSON line per call (task, model, tokens, cost); never prompt text |

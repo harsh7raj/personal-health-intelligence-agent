@@ -17,7 +17,8 @@ React + Vite + TypeScript frontend in `frontend/`.
 - **Medicines: the AI can raise a concern but never gives the all-clear.** Never call a combination "safe".
   Every medication finding states its source: Verified (database), Official label (quoted), or AI flag (unverified).
 - **Nothing medical is saved without the user confirming it** (visit notes, medicine changes, brand-to-generic matches).
-- **Runs locally with one command, and still works if LiteLLM is down** (Groq fallback).
+- **Runs locally with one command, on the free Groq tier** (a failed call retries on a backup model; with no
+  model at all the app still works on code-built fallbacks).
 
 ## How to work
 - Work on the `v2` branch, one phase at a time, following ROADMAP.md's "Suggested order" unless told otherwise.
@@ -51,7 +52,7 @@ React + Vite + TypeScript frontend in `frontend/`.
 - Postgres 16 on localhost:5432 (user/password `phia`): `docker compose up -d` in `backend/`, or the
   portable no-admin install on the owner's Windows machine (see README). Chroma runs embedded locally.
 - Tests use a separate `phia_test` database, created and dropped by `backend/tests/conftest.py`.
-- LLM calls go through the owner's LiteLLM proxy (`LLM_BASE_URL`, `LLM_API_KEY` in `backend/.env`):
-  Haiku for small jobs, Sonnet for important ones (model plan in ROADMAP.md). Exact model names come
-  from `GET {LLM_BASE_URL}/v1/models`. A Groq key (`FALLBACK_API_KEY`) covers the fallback and Whisper.
+- LLM calls go to Groq only (`GROQ_API_KEY` in `backend/.env`, free tier; LiteLLM was removed, D42):
+  gpt-oss-20b for small jobs, gpt-oss-120b for anything a person reads, qwen3.8-27b for report photos and as
+  the backup model, Whisper for audio. Free-tier limits are per model (about 8,000 tokens a minute each).
 - The owner develops on Windows (PowerShell / Git Bash); teammates may use macOS. Keep scripts cross-platform.

@@ -5,7 +5,7 @@ TEST_DB_URL = "postgresql+psycopg://phia:phia@localhost:5432/phia_test"
 ADMIN_URL = "postgresql+psycopg://phia:phia@localhost:5432/postgres"
 os.environ["DATABASE_URL"] = TEST_DB_URL
 # Offline: no LLM provider configured (env beats backend/.env) and no usage-log file.
-for _var in ("LLM_BASE_URL", "LLM_API_KEY", "FALLBACK_API_KEY", "GROQ_API_KEY", "LLM_USAGE_LOG"):
+for _var in ("FALLBACK_API_KEY", "GROQ_API_KEY", "LLM_USAGE_LOG"):
     os.environ[_var] = ""
 
 import pytest  # noqa: E402

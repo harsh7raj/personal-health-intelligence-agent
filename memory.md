@@ -25,7 +25,7 @@ Where the two conflict, the resolutions below win (see Architectural Decisions).
 | ORM / migrations | SQLAlchemy 2.x + Alembic |
 | Vector store | ChromaDB |
 | Embeddings | Chroma default local model `all-MiniLM-L6-v2` (sentence-transformers) — no API cost |
-| LLM provider | **v2 (D15):** Claude via the owner's LiteLLM proxy — Haiku (`MODEL_FAST`) for routing/parsing, Sonnet (`MODEL_SMART`) for anything a person reads — with a Groq `llama-3.3-70b-versatile` fallback; one entry point `app/core/llm.py`. *(v1: Groq only, D7/D8.)* |
+| LLM provider | **Now (D42): Groq only** (gpt-oss-20b / gpt-oss-120b / qwen3.8-27b, free tier). **v2 until D42 (D15):** Claude via the owner's LiteLLM proxy — Haiku (`MODEL_FAST`) for routing/parsing, Sonnet (`MODEL_SMART`) for anything a person reads — with a Groq `llama-3.3-70b-versatile` fallback; one entry point `app/core/llm.py`. *(v1: Groq only, D7/D8.)* |
 | Auth | JWT (OAuth2 password flow), `passlib[bcrypt]` |
 | PDF generation | ReportLab (deterministic template; doctor consultation summary) |
 | Frontend | React + Vite + TypeScript |
@@ -158,7 +158,7 @@ unexpected failure. Observations + story already had fallbacks. Verified by faul
 
 ### v2 decisions (2026-11-27, Phase 0–1; the v2 task list is ROADMAP.md)
 
-### D15 — LLM routing: **LiteLLM first, Groq fallback, one entry point** (supersedes D7/D8)
+### D15 — LLM routing: **LiteLLM first, Groq fallback, one entry point** (supersedes D7/D8; provider part superseded by D42)
 Every LLM call goes through `app/core/llm.py::llm_json(task, system, user)`. The task picks a tier from
 `LLM_TASK_TIERS` (config; a partial `.env` override keeps the defaults) and the tier picks the model:
 `MODEL_FAST` (Haiku: router, intake, report_extract), `MODEL_SMART` (Sonnet: story, observations,
@@ -403,7 +403,7 @@ commands, credits). Credits footer in the app (DDInter CC BY-NC-SA, openFDA noti
 (short answers) and `Docs/REPORT_NOTES.md` (sections, eval result, measured cost per interaction, limitations,
 screenshots to retake). UI overhaul (Phase 6) skipped by the owner's call: the app works as is.
 
-### D41 — The assistant runs on Opus 5.5 at medium effort
+### D41 — The assistant runs on Opus 5.5 at medium effort (superseded by D42)
 Owner's call (2026-11-28). A new "best" tier (`MODEL_BEST=claude-opus-5-5`) used only by the `assistant` task;
 `LLM_TIER_EFFORT={"best": "medium"}` sends `reasoning_effort` to the LiteLLM proxy only (never to the Groq
 fallback). Measured on Harsh: about $0.036 and 13 s per reply, against about $0.02 and 8 s on Sonnet. Every other
@@ -411,6 +411,16 @@ task keeps its tier, and the demo cache is unaffected (it never caches assistant
 Later the same day (owner's call): every Sonnet use moved to Opus 5.5 at medium too (`MODEL_SMART` and
 `MODEL_VISION`, effort medium for smart, vision and best). Haiku stays for the fast tier. Demo replays still
 read the committed cache (keyed without the model), so a reset stays offline and free.
+
+### D42 — LiteLLM removed: Groq is the only provider
+Owner's call (2026-12-01, after the final demo): the owner's LiteLLM proxy is no longer used; the project runs on
+a free Groq key (`GROQ_API_KEY`; the earlier `FALLBACK_API_KEY` name still works). Tiers: fast = `openai/gpt-oss-20b`
+(reasoning effort low), smart and best = `openai/gpt-oss-120b`, vision = `qwen/qwen3.8-27b` (Groq dropped Llama 4
+Scout; Qwen read Priya's report photo correctly). A text call that fails (error, rate limit after the client's
+retries, unparseable or cut-off reply) is tried once on `MODEL_BACKUP` = `qwen/qwen3.8-27b`, because free-tier
+limits are per model (8,000 tokens/minute and 1,000 requests/day each, measured from Groq's headers). Vision calls
+have no backup. All costs are $0, so the LiteLLM cost header handling went. Demo resets still replay the committed
+cache. Checked: neither the proxy address nor its key was ever committed to git.
 
 ---
 
