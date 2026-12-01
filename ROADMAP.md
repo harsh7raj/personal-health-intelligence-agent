@@ -28,9 +28,9 @@ Everything we need to do for the next evaluation, in order.
 - **For medicines, the AI can raise a concern but can never give the all-clear.** The app never says two drugs are "safe" together.
 - **Every medication finding says where it came from:** Verified (database), Official label (quoted), or AI flag (unverified).
 - **Nothing medical is saved without the user confirming it** (visit notes, medicine changes, brand-to-generic matches).
-- **Runs locally with one command, and still works if LiteLLM is down** (Groq fallback).
+- **Runs locally with one command, on the free Groq tier** (LiteLLM removed after the demo, memory.md D42).
 
-## Model plan (via LiteLLM)
+## Model plan (via LiteLLM; superseded by Groq only, memory.md D42)
 
 | Task | Model |
 |---|---|

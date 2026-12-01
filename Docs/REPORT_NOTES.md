@@ -65,7 +65,7 @@ or dose change, alcohol. Brand names (Thyronorm, Shelcal) map to generics only a
   readings" when there were two (the question now pulls readings, and the model may not claim absence);
   "whether you have X" flagged as a diagnosis; clear symptom logs sometimes asked a clarifying question.
 
-### Cost per interaction (measured, LiteLLM cost header)
+### Cost per interaction (measured on Claude via LiteLLM, before the switch to Groq's free tier in D42)
 
 | Interaction | Calls | Cost |
 |---|---|---|

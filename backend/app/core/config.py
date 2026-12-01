@@ -52,20 +52,28 @@ class Settings(BaseSettings):
     CLUSTER_WINDOW_HOURS: int = 48
     MISSING_BP_DAYS: int = 60
 
-    # LLM resilience: request timeout, and retries on the Groq fallback.
+    # LLM resilience: request timeout, connect timeout, and retries (the client waits out
+    # Groq's rate-limit replies before retrying).
     LLM_TIMEOUT: float = 30.0
+    LLM_CONNECT_TIMEOUT: float = 5.0
     LLM_MAX_RETRIES: int = 2
 
-    # ---- v2 LLM routing (memory.md D15): every call goes through app/core/llm.py ----
-    # Primary: the LiteLLM proxy (OpenAI-compatible). Check names via GET {LLM_BASE_URL}/v1/models.
-    LLM_BASE_URL: str = ""
-    LLM_API_KEY: str = ""
-    MODEL_FAST: str = "claude-haiku-5-5"  # small jobs: routing, parsing, extraction
-    MODEL_SMART: str = "claude-opus-5-5"  # anything a person reads
-    MODEL_VISION: str = "claude-opus-5-5"  # report photos and scans (Phase 4)
-    MODEL_BEST: str = "claude-opus-5-5"  # the assistant's chat replies (memory.md D41)
-    # Reasoning effort per tier, sent to the proxy only (not the Groq fallback).
-    LLM_TIER_EFFORT: dict[str, str] = {"smart": "medium", "vision": "medium", "best": "medium"}
+    # ---- LLM routing (memory.md D15, D42): every call goes through app/core/llm.py, on Groq ----
+    # Free key at https://console.groq.com/. FALLBACK_API_KEY (the earlier name) still works.
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    GROQ_API_KEY: str = Field(
+        default="", validation_alias=AliasChoices("GROQ_API_KEY", "FALLBACK_API_KEY")
+    )
+    # List the key's models with `uv run python -m scripts.llm_smoke_test --list-models`.
+    MODEL_FAST: str = "openai/gpt-oss-20b"  # small jobs: routing, parsing, extraction
+    MODEL_SMART: str = "openai/gpt-oss-120b"  # anything a person reads
+    MODEL_VISION: str = "qwen/qwen3.8-27b"  # report photos and scans (reads images)
+    MODEL_BEST: str = "openai/gpt-oss-120b"  # the assistant's chat replies
+    # A text call that fails on its model (down, rate-limited, unusable reply) is tried once on
+    # this one. Groq's free limits are per model, so it has its own budget. Empty = no backup.
+    MODEL_BACKUP: str = "qwen/qwen3.8-27b"
+    # Reasoning effort per tier (gpt-oss: low / medium / high); not sent to the backup model.
+    LLM_TIER_EFFORT: dict[str, str] = {"fast": "low"}
     # Which tier each task uses. Override with JSON in .env, e.g. LLM_TASK_TIERS='{"story":"fast"}'.
     LLM_TASK_TIERS: dict[str, str] = {
         "router": "fast",
@@ -84,26 +92,15 @@ class Settings(BaseSettings):
         "med_ai_flag": "smart",
         "visit_structure": "smart",
     }
-    # Fallback when the proxy fails or isn't configured: Groq. GROQ_API_KEY still works (v1 name).
-    FALLBACK_BASE_URL: str = "https://api.groq.com/openai/v1"
-    FALLBACK_API_KEY: str = Field(
-        default="", validation_alias=AliasChoices("FALLBACK_API_KEY", "GROQ_API_KEY")
-    )
-    FALLBACK_MODEL: str = "openai/gpt-oss-120b"  # Groq retired llama-3.3-70b-versatile
-    FALLBACK_VISION_MODEL: str = "meta-llama/llama-4-scout-17b-16e-instruct"  # report photos/scans
-    # Fail over fast: short connect timeout, at most one retry on the proxy.
-    LLM_CONNECT_TIMEOUT: float = 5.0
-    LLM_PRIMARY_MAX_RETRIES: int = 1
-    # Estimated USD per 1M tokens [input, output]; LiteLLM's own cost header wins when present.
+    # Estimated USD per 1M tokens [input, output] for the usage log; the Groq free tier costs nothing.
     LLM_PRICES: dict[str, list[float]] = {
-        "claude-opus-5-5": [4.0, 20.0],  # measured from LiteLLM's cost header
-        "claude-sonnet-5-5": [2.0, 10.0],
-        "claude-haiku-5-5": [0.10, 0.50],
-        "openai/gpt-oss-120b": [0.0, 0.0],  # Groq free tier
+        "openai/gpt-oss-120b": [0.0, 0.0],
+        "openai/gpt-oss-20b": [0.0, 0.0],
+        "qwen/qwen3.8-27b": [0.0, 0.0],
     }
     # One JSON line per LLM call (task, model, tokens, cost; never prompt text). Empty = off.
     LLM_USAGE_LOG: str = "llm_usage.jsonl"
-    # Speech-to-text for visit recaps (Phase 3), on the Groq key.
+    # Speech-to-text for visit recaps (Phase 3), Whisper on Groq.
     STT_MODEL: str = "whisper-large-v3-turbo"
     # openFDA drug labels (Phase 5); optional, raises the rate limit.
     OPENFDA_API_KEY: str = ""

@@ -12,7 +12,7 @@ End-to-end proof (uses the REAL Postgres + Chroma + LLM, nothing mocked):
        - the Reasoning agent's observations cite the lipid panel / LDL.
 
 Run:  uv run python -m scripts.sanity_report_intelligence
-Requires an LLM key (LLM_API_KEY or FALLBACK_API_KEY) and Postgres.
+Requires an LLM key (GROQ_API_KEY) and Postgres.
 """
 
 import json

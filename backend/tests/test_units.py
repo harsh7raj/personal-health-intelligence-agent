@@ -75,15 +75,15 @@ def test_pdf_date_format_is_portable():
 def test_llm_settings_defaults_and_v1_groq_key_alias(monkeypatch):
     from app.core.config import Settings
 
-    for var in ("FALLBACK_API_KEY", "GROQ_API_KEY", "LLM_TASK_TIERS"):
+    for var in ("FALLBACK_API_KEY", "GROQ_API_KEY", "LLM_TASK_TIERS", "MODEL_SMART", "MODEL_BACKUP"):
         monkeypatch.delenv(var, raising=False)
     s = Settings(_env_file=None)
-    assert s.FALLBACK_MODEL == "openai/gpt-oss-120b"
+    assert s.MODEL_SMART == "openai/gpt-oss-120b" and s.MODEL_BACKUP == "qwen/qwen3.8-27b"
     assert s.MED_AI_FLAGS_ENABLED is False
     assert s.LLM_TASK_TIERS["router"] == "fast" and s.LLM_TASK_TIERS["story"] == "smart"
 
-    monkeypatch.setenv("GROQ_API_KEY", "gsk-test")  # a v1 .env keeps working as the fallback
-    assert Settings(_env_file=None).FALLBACK_API_KEY == "gsk-test"
+    monkeypatch.setenv("FALLBACK_API_KEY", "gsk-test")  # an earlier .env keeps working
+    assert Settings(_env_file=None).GROQ_API_KEY == "gsk-test"
     monkeypatch.setenv("LLM_TASK_TIERS", '{"story": "fast"}')
     assert Settings(_env_file=None).LLM_TASK_TIERS == {"story": "fast"}
 
